@@ -196,13 +196,13 @@ var Core = (function () {
     var stops = [];
     body.forEach(function (r, n) {
       var g = function (i) { return i >= 0 && r[i] != null ? String(r[i]).trim() : ''; };
-      var addr = [g(iA), g(iSub), g(iSt), g(iPc)].filter(Boolean).join(', ');
+      var ca = cleanAddress([g(iA), g(iSub), g(iSt), g(iPc)].filter(Boolean).join(', ')), addr = ca.address;
       var rego = g(iR).toUpperCase();
       if (!rego && !addr) return;
       if (!addr) { warnings.push('Row ' + (n + 2) + ' (' + rego + ') has no address and was skipped.'); return; }
       var dt = parseDate(g(iDt));
       if (g(iDt) && !dt) warnings.push('Row ' + (n + 2) + ' (' + rego + ') has a date that could not be read: ' + g(iDt) + '. It was put on the selected day.');
-      stops.push({ rego: rego || '(no rego)', address: addr, driverName: g(iD), notes: g(iN), date: dt || '' });
+      stops.push({ rego: rego || '(no rego)', address: addr, driverName: g(iD), notes: [ca.place, g(iN)].filter(Boolean).join(' · '), date: dt || '' });
     });
     return { stops: stops, warnings: warnings };
   }
@@ -216,6 +216,23 @@ var Core = (function () {
     else return '';
     if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
     return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d;
+  }
+
+  // "At the repairer: Trent Smash Repairs, 18 Barker St, Lewisham" -> address "18 Barker St, Lewisham", place "At the repairer: Trent Smash Repairs"
+  function cleanAddress(a) {
+    a = String(a || '').replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').replace(/(, )+/g, ', ').replace(/^[, ]+|[, ]+$/g, '').trim();
+    var place = '', m = a.match(/^(at (?:the )?[a-z' ]{2,30}?)\s*[:\-]\s*(.*)$/i);
+    if (m) {
+      place = m[1].trim(); place = place.charAt(0).toUpperCase() + place.slice(1); a = m[2];
+      var parts = a.split(', ');
+      // a business name before the street number, e.g. "Trent Smash Repairs, 18 Barker Street"
+      while (parts.length > 2 && !/\d/.test(parts[0]) && /\d/.test(parts[1])) { place += ': ' + parts.shift(); }
+      a = parts.join(', ');
+    } else {
+      var p2 = a.split(', ');
+      if (p2.length > 2 && !/\d/.test(p2[0]) && /^\d/.test(p2[1])) { place = p2.shift(); a = p2.join(', '); }
+    }
+    return { address: a, place: place };
   }
 
   // Drivers sheet: Name, Mobile, Home address, Starts from, Max stops
@@ -267,6 +284,6 @@ var Core = (function () {
   }
 
   return { pathCost: pathCost, optimiseRoute: optimiseRoute, planRoutes: planRoutes, parseCSV: parseCSV,
-    rowsToStops: rowsToStops, rowsToDrivers: rowsToDrivers, parseDate: parseDate, mapsLinks: mapsLinks, encodeShare: encodeShare, decodeShare: decodeShare };
+    rowsToStops: rowsToStops, rowsToDrivers: rowsToDrivers, cleanAddress: cleanAddress, parseDate: parseDate, mapsLinks: mapsLinks, encodeShare: encodeShare, decodeShare: decodeShare };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

@@ -287,3 +287,13 @@ function applyTerms(terms) {
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 3) { const v = fix(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } else if (n.nodeType === 1) walk(n); })))
     .observe(document.body, { childList: true, subtree: true });
 }
+
+/* Find an address; if the full address isn't found, fall back to the suburb (marked approx). */
+async function geocodeLoose(address) {
+  const g = await geocode(address); if (g) return g;
+  const clean = Core.cleanAddress(address).address;
+  if (clean !== address) { const g2 = await geocode(clean); if (g2) return g2; }
+  const parts = clean.split(/\s*,\s*/);
+  for (let i = 1; i < parts.length - 1; i++) { const g3 = await geocode(parts.slice(i).join(', ')); if (g3) return Object.assign({}, g3, { approx: true }); }
+  return null;
+}

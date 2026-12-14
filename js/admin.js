@@ -78,7 +78,7 @@ function weekStrip() {
 function viewStops() {
   const opts = '<option value="">Auto</option>' + drivers.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('');
   const rows = stops.map((s, i) => '<tr><td><span class="rego">' + esc(s.rego) + '</span>' + (s.status === 'done' ? ' <span class="ok muted">✓</span>' : '') + '</td><td>' + esc(s.address) +
-    (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + (s.lat == null && s.geo_failed ? '<div class="warn muted">Address not found. Edit it.</div>' : '') +
+    (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + (s.lat == null && routes.length ? '<div class="warn muted">Address not found. Tap Edit and pick it from the suggestions.</div>' : '') +
     '</td><td><select data-assign="' + i + '" aria-label="Driver for ' + esc(s.rego) + '">' + opts.replace('value="' + esc(s.pinned_driver_id || '') + '"', 'value="' + esc(s.pinned_driver_id || '') + '" selected') + '</select></td>' +
     '<td class="row" style="flex-wrap:nowrap"><button class="sm" data-editstop="' + i + '">Edit</button><button class="sm" data-delstop="' + i + '" aria-label="Remove">✕</button></td></tr>').join('');
   return weekStrip() + '<h2>Stops for ' + esc(longDate(curDay)) + '</h2>' +
@@ -302,7 +302,7 @@ function previewImport(parsed, name, drv) {
           if (days.length > 1) toast('Stops added to ' + days.length + ' days. Press Plan whole week to optimise them all.', 5000);
         }
         m.remove(); await loadDay(); render();
-      } catch (e) { msg.textContent = e.message; m.querySelectorAll('button').forEach(b => b.disabled = false); }
+      } catch (e) { console.error(e); msg.className = 'warn'; msg.textContent = 'Import failed: ' + (e.message || e) + (e.details ? ' (' + e.details + ')' : ''); m.querySelectorAll('button').forEach(b => b.disabled = false); }
     };
     m.querySelector('#impReplace').onclick = () => go(true);
     const a = m.querySelector('#impAdd'); if (a) a.onclick = () => go(false);
@@ -322,7 +322,11 @@ async function planDay(day, status) {
     if (s.depot.lat == null) { const g = await geocode(s.depot.address); if (!g) throw new Error('Depot address not found.'); s.depot.lat = g.lat; s.depot.lng = g.lng; }
   }
   let n = 0;
-  for (const x of ds) if (x.lat == null) { status('Finding addresses… ' + (++n)); const g = await geocode(x.address); if (g) { x.lat = g.lat; x.lng = g.lng; must(await sb.from('stops').update({ lat: g.lat, lng: g.lng }).eq('id', x.id)); } }
+  let approx = 0;
+  for (const x of ds) if (x.lat == null) { status('Finding addresses… ' + (++n)); const g = await geocodeLoose(x.address);
+    if (g) { x.lat = g.lat; x.lng = g.lng; const upd = { lat: g.lat, lng: g.lng };
+      if (g.approx) { approx++; if (!/approximate location/.test(x.notes || '')) upd.notes = [x.notes, 'approximate location (suburb only)'].filter(Boolean).join(' · '); }
+      must(await sb.from('stops').update(upd).eq('id', x.id)); } }
   const ok = ds.filter(x => x.lat != null), pts = [], R = [];
   act.forEach(d => { const st = d.start_from === 'depot' ? { address: s.depot.address, lat: s.depot.lat, lng: s.depot.lng } : { address: d.home_address, lat: d.home_lat, lng: d.home_lng };
     R.push({ start: pts.push(st) - 1, end: pts.push({ address: d.home_address, lat: d.home_lat, lng: d.home_lng }) - 1, seq: [], cap: d.max_stops || Infinity, d }); });
@@ -355,12 +359,12 @@ async function planDay(day, status) {
     const line = await osrmLine([{ lat: r.start_point.p[0], lng: r.start_point.p[1] }].concat(ids.map(id => ok.find(x => x.id === id)), [{ lat: r.home_point.p[0], lng: r.home_point.p[1] }]));
     if (line) lines[r.driver_id + ':' + ids.join(',')] = line;
   }
-  return { bad: ds.length - ok.length, unassigned: un.length };
+  return { bad: ds.length - ok.length, unassigned: un.length, approx };
 }
 async function plan() {
   if (planning) return; planning = true;
   const st = m => { const el = $('#planStatus'); if (el) el.textContent = m; }, b = $('#planBtn'); if (b) b.disabled = true;
-  try { const r = await planDay(curDay, st); await loadDay(); toast('Routes ready' + (r.bad ? '. ' + r.bad + ' addresses were not found.' : '')); setTab('routes'); }
+  try { const r = await planDay(curDay, st); await loadDay(); toast('Routes ready' + (r.bad ? '. ' + r.bad + ' addresses were not found, see the Stops list.' : '') + (r.approx ? ' ' + r.approx + ' placed by suburb only.' : ''), 7000); setTab('routes'); }
   catch (e) { st(e.message); fail(e); } finally { planning = false; const bb = $('#planBtn'); if (bb) bb.disabled = false; }
 }
 async function planWeek(btn) {
