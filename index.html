@@ -63,7 +63,8 @@ function newPass() {
 async function route() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return nav();
-  const { data: prof } = await sb.from('profiles').select('role, business_id, full_name').eq('user_id', session.user.id).maybeSingle();
+  const { data: prof, error: pe } = await sb.from('profiles').select('role, business_id, full_name').eq('user_id', session.user.id).maybeSingle();
+  if (pe || !prof) { show('<h2>Account not set up</h2><p>Your sign-in worked, but your account details could not be loaded' + (pe ? ' (' + esc(pe.message) + ')' : '') + '. Please contact support.</p><button id="out">Sign out</button>'); $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '#signin'; nav(); }; return; }
   if (prof && prof.role === 'creator') { location.replace('command.html'); return; }
   const { data: biz } = prof && prof.business_id ? await sb.from('businesses').select('name, status, branding').eq('id', prof.business_id).maybeSingle() : { data: null };
   if (biz && biz.status === 'active') { location.replace('admin.html'); return; }

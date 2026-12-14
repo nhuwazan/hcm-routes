@@ -234,6 +234,13 @@ begin
   order by (b.status = 'pending') desc, b.created_at desc;
 end $$;
 
+-- table permissions (newer Supabase projects don't grant these automatically; row level security still applies)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.drivers, public.stops, public.routes to authenticated;
+grant select on public.profiles, public.businesses to authenticated;
+grant update, delete on public.businesses to authenticated;
+grant select, insert, update, delete on public.features to authenticated;
+
 -- function permissions
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.driver_day(text, date), public.driver_set_done(text, uuid, boolean),
