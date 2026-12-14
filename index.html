@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<title>HCM Routes: sign in</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#163f6d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/common.js"></script>
+</head>
+<body>
+<div class="auth"><div class="box">
+  <div class="brandmark"><img data-brand-logo alt="" hidden><h1 data-brand-name="HCM Routes">HCM Routes</h1></div>
+  <div id="view">Loading…</div>
+</div></div>
+<script>
+{
+const v = $('#view');
+function show(html) { v.innerHTML = html; const f = v.querySelector('input'); if (f) f.focus(); }
+const err = (m) => { const e = $('#err'); if (e) e.textContent = m; };
+function signIn() {
+  show('<h2>Sign in</h2><form id="f"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required>' +
+    '<label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>' +
+    '<p class="warn muted" id="err"></p><button class="pri" style="width:100%">Sign in</button></form>' +
+    '<p class="muted"><a href="#register">Register your business</a> · <a href="#forgot">Forgot password?</a></p>');
+  $('#f').onsubmit = async e => { e.preventDefault(); err('');
+    const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
+    if (error) return err(error.message === 'Invalid login credentials' ? 'Email or password is not right.' : error.message);
+    route(); };
+}
+function register() {
+  show('<h2>Register your business</h2><p class="muted">After you register, your account is checked and activated. You\'ll get an email when it\'s ready.</p><form id="f">' +
+    '<label for="bn">Business name</label><input id="bn" required>' +
+    '<label for="fn">Your name</label><input id="fn" autocomplete="name" required>' +
+    '<label for="ph">Mobile</label><input id="ph" type="tel" autocomplete="tel">' +
+    '<label for="em">Email (this is your username)</label><input id="em" type="email" autocomplete="username" required>' +
+    '<label for="pw">Password (8 or more characters)</label><input id="pw" type="password" minlength="8" autocomplete="new-password" required>' +
+    '<p class="warn muted" id="err"></p><button class="pri" style="width:100%">Register</button></form><p class="muted"><a href="#signin">I already have an account</a></p>');
+  $('#f').onsubmit = async e => { e.preventDefault(); err('');
+    const { data, error } = await sb.auth.signUp({ email: $('#em').value.trim(), password: $('#pw').value,
+      options: { data: { business_name: $('#bn').value.trim(), full_name: $('#fn').value.trim(), phone: $('#ph').value.trim() }, emailRedirectTo: location.href.split('#')[0] } });
+    if (error) return err(error.message);
+    if (!data.session) show('<h2>Check your email</h2><p>We sent a confirmation link to <b>' + esc($('#em') ? $('#em').value : '') + '</b>. Click it, then sign in. Your account will then be checked and activated.</p><p><a href="#signin">Back to sign in</a></p>');
+    else route(); };
+}
+function forgot() {
+  show('<h2>Reset password</h2><form id="f"><label for="em">Email</label><input id="em" type="email" required><p class="warn muted" id="err"></p><button class="pri" style="width:100%">Send reset link</button></form><p class="muted"><a href="#signin">Back to sign in</a></p>');
+  $('#f').onsubmit = async e => { e.preventDefault();
+    const { error } = await sb.auth.resetPasswordForEmail($('#em').value.trim(), { redirectTo: location.href.split('#')[0] + '#newpass' });
+    if (error) return err(error.message);
+    show('<h2>Check your email</h2><p>If that email has an account, a reset link is on its way.</p><p><a href="#signin">Back to sign in</a></p>'); };
+}
+function newPass() {
+  show('<h2>Choose a new password</h2><form id="f"><label for="pw">New password</label><input id="pw" type="password" minlength="8" autocomplete="new-password" required><p class="warn muted" id="err"></p><button class="pri" style="width:100%">Save password</button></form>');
+  $('#f').onsubmit = async e => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: $('#pw').value }); if (error) return err(error.message); toast('Password saved'); route(); };
+}
+async function route() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return nav();
+  const { data: prof } = await sb.from('profiles').select('role, business_id, full_name').eq('user_id', session.user.id).maybeSingle();
+  if (prof && prof.role === 'creator') { location.replace('command.html'); return; }
+  const { data: biz } = prof && prof.business_id ? await sb.from('businesses').select('name, status, branding').eq('id', prof.business_id).maybeSingle() : { data: null };
+  if (biz && biz.status === 'active') { location.replace('admin.html'); return; }
+  if (biz) applyBrand(biz.branding);
+  show(biz && biz.status === 'suspended'
+    ? '<h2>Account paused</h2><p><b>' + esc(biz.name) + '</b> is paused at the moment. Please contact us.</p><button id="out">Sign out</button>'
+    : '<h2>Thanks for registering</h2><p><b>' + esc(biz ? biz.name : 'Your business') + '</b> is waiting to be activated. You\'ll get an email as soon as it\'s ready, usually within one business day.</p><div class="row"><button class="pri" id="again">Check again</button><button id="out">Sign out</button></div>');
+  $('#out').onclick = async () => { await sb.auth.signOut(); location.hash = '#signin'; nav(); };
+  const a = $('#again'); if (a) a.onclick = route;
+}
+function nav() {
+  const h = location.hash;
+  if (h === '#register') register(); else if (h === '#forgot') forgot(); else if (h === '#newpass') newPass(); else signIn();
+}
+window.addEventListener('hashchange', nav);
+sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') newPass(); });
+(async () => { if (location.hash === '#newpass' || location.hash.includes('type=recovery')) return newPass(); const { data: { session } } = await sb.auth.getSession(); session ? route() : nav(); })();
+}
+</script>
+</body>
+</html>
