@@ -323,7 +323,7 @@ async function planDay(day, status) {
   }
   let n = 0;
   let approx = 0;
-  for (const x of ds) if (x.lat == null) { status('Finding addresses… ' + (++n)); const g = await geocodeLoose(x.address);
+  for (const x of ds) if (x.lat == null) { status('Finding addresses… ' + (++n)); const g = await (typeof geocodeLoose === 'function' ? geocodeLoose : geocode)(x.address);
     if (g) { x.lat = g.lat; x.lng = g.lng; const upd = { lat: g.lat, lng: g.lng };
       if (g.approx) { approx++; if (!/approximate location/.test(x.notes || '')) upd.notes = [x.notes, 'approximate location (suburb only)'].filter(Boolean).join(' · '); }
       must(await sb.from('stops').update(upd).eq('id', x.id)); } }
