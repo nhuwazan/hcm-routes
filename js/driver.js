@@ -78,7 +78,7 @@ function paint() {
     h += '<div class="card" style="border:2px solid var(--ok)"><h2 class="ok" style="margin:0 0 4px">Day finished</h2><p style="margin:0">All ' + L_.length + ' inspections done' + (last ? ', the last at ' + esc(new Date(last).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })) : '') + '. Drive home safely.</p>' +
       '<a class="btn pri big" style="margin-top:12px" target="_blank" rel="noopener" href="' + esc(nav(data.route.home.p)) + '">Navigate home</a></div>';
   }
-  if (msg) h += '<p class="muted">' + esc(msg) + '</p>';
+  if (msg) h += '<p class="notice">' + esc(msg) + '</p>';
   if (todo.length > 1) {
     h += '<h3 style="margin-top:18px">Coming up</h3>' + (canReorder() ? '<p class="muted" style="margin:2px 0 0">Change the order with the arrows, or tap Do next.</p>' : '') + '<ol class="stops">' +
       todo.slice(1).map((s, k) => '<li><span class="num" style="background:var(--brand)">' + (L_.indexOf(s) + 1) + '</span><div><span class="rego">' + esc(s.r) + '</span>' + (s.t != null ? ' <span class="muted">' + fmtTime(s.t) + '</span>' : '') + '<div>' + esc(s.a) + '</div>' + (s.n ? '<div class="muted">' + esc(s.n) + '</div>' : '') +
@@ -128,7 +128,7 @@ async function times(pts) {
   return { D: pts.map(a => pts.map(b => hv(a, b) * 1.4 / 11.1)), real: false };
 }
 async function reoptimise(btn) {
-  btn.disabled = true; btn.textContent = 'Finding your location…';
+  btn = btn || {}; btn.disabled = true; btn.textContent = 'Finding your location…';
   const all = list(), done = all.filter(s => s.done), todo = all.filter(s => !s.done);
   let pos = await here(), note = '';
   if (!pos) { const last = done.slice().sort((a, b) => String(a.done_at).localeCompare(String(b.done_at))).pop(); pos = last ? last.p : data.route.start.p; note = 'Location not available, so the route starts from your ' + (last ? 'last completed stop' : 'start point') + '. '; }
@@ -160,7 +160,27 @@ panel.addEventListener('click', async e => {
   if (b.dataset.undo) { const s = data.stops.find(x => x.id === b.dataset.undo); s.done = false; s.done_at = null; msg = ''; paint(); call('driver_set_done', { p_token: token, p_stop: s.id, p_done: false }); return; }
   if (b.dataset.mv) { move(b.dataset.id, b.dataset.mv); msg = b.dataset.mv === 'last' ? 'Moved to the end of your list.' : ''; paint(); }
 });
-document.addEventListener('visibilitychange', async () => { if (!document.hidden && !queue().length) { await load().catch(() => {}); paint(); } });
+// pick up changes the office makes during the day (claims added or cancelled)
+const ids = () => data && data.stops ? data.stops.map(s => s.id) : [];
+let checking = false;
+async function checkChanges() {
+  if (checking || document.hidden || queue().length || !data || data.error) return;
+  checking = true;
+  try {
+    const before = ids(), hadRoute = !!data.route;
+    await load(); const after = ids();
+    const added = after.filter(x => !before.includes(x)).length, removed = before.filter(x => !after.includes(x)).length;
+    if (added || removed || hadRoute !== !!data.route) {
+      msg = 'Your route was updated by the office' + (added || removed ? ': ' + [added ? added + ' stop' + (added > 1 ? 's' : '') + ' added' : '', removed ? removed + ' removed' : ''].filter(Boolean).join(', ') : '') + '.';
+      paint(); if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(200);
+      // re-order the rest from where they are, if location is already allowed (no new prompt)
+      let ok = false; try { ok = navigator.permissions && (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch (e) {}
+      if (ok && day === todayStr() && canReorder() && data.route && data.stops.some(s => !s.done)) { const m0 = msg; await reoptimise(null); msg = m0 + ' ' + msg; paint(); }
+    } else paint();
+  } catch (e) { console.warn('check failed', e); } finally { checking = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkChanges(); });
+setInterval(checkChanges, 60000);
 (async () => {
   if (!token) { panel.innerHTML = '<div class="dv"><h1>Driver route</h1><p>Open the route link the office sent you.</p></div>'; return; }
   try { await flush(); await load(); } catch (e) { panel.innerHTML = '<div class="dv"><h1>Can\'t load your route</h1><p>Check your signal and try again.</p><button onclick="location.reload()">Try again</button></div>'; return; }

@@ -27,6 +27,26 @@ function supportBar() {
     return new Proxy(t, { get: (o, k) => ['insert', 'update', 'delete', 'upsert'].includes(k) ? blocked : (typeof o[k] === 'function' ? o[k].bind(o) : o[k]) }); };
 }
 
+/* ---------- "What's new" announcements from the Command Centre ---------- */
+const SEEN = 'hcm-news-seen';
+async function showNews() {
+  let seen = []; try { seen = JSON.parse(localStorage.getItem(SEEN)) || []; } catch (e) {}
+  const since = new Date(Date.now() - 90 * 864e5).toISOString();
+  let items = must(await sb.from('announcements').select('id, title, body, audience, created_at').eq('active', true).gte('created_at', since).order('created_at', { ascending: false }));
+  items = items.filter(a => !a.audience || a.audience.includes(biz.id));
+  if (!support) items = items.filter(a => !seen.includes(a.id));
+  if (!items.length) return;
+  const box = document.createElement('div'); box.className = 'news'; box.id = 'news'; box.setAttribute('role', 'status');
+  box.innerHTML = '<div class="news-in"><span class="news-tag">What\'s new</span><div class="news-list">' + items.map(a =>
+    '<div><b>' + esc(a.title) + '</b>' + (a.body ? '<div>' + esc(a.body) + '</div>' : '') + '<div class="muted" style="font-size:12px">' + esc(shortDate(a.created_at.slice(0, 10))) + '</div></div>').join('') +
+    '</div><button class="sm" id="newsOk">' + (support ? 'Hide' : 'Got it') + '</button></div>';
+  document.querySelector('main.shell').before(box);
+  box.querySelector('#newsOk').onclick = () => {
+    if (!support) try { localStorage.setItem(SEEN, JSON.stringify(seen.concat(items.map(a => a.id)).slice(-200))); } catch (e) {}
+    box.remove();
+  };
+}
+
 /* ---------- loading ---------- */
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
@@ -53,6 +73,7 @@ async function boot() {
   $('#bizname').textContent = biz.name;
   $('#who').textContent = support ? 'Support view' : me.email;
   document.querySelector('[data-tab=reports]').hidden = !feat.reports;
+  showNews().catch(e => console.warn('news', e));
   await loadDrivers();
   bind();
   map = makeMap($('#map'));
@@ -76,7 +97,7 @@ async function loadDay() {
     sb.from('routes').select('day').eq('business_id', biz.id).gte('day', ds[0]).lte('day', ds[6])]);
   stops = must(s); routes = must(r);
   week = {}; ds.forEach(k => week[k] = { n: 0, done: 0, planned: false });
-  must(w).forEach(x => { const o = week[x.day]; if (o) { o.n++; if (x.status === 'done') o.done++; } });
+  must(w).forEach(x => { const o = week[x.day]; if (o) { o.n++; if (x.status === 'cancelled') { o.n--; } else if (x.status === 'done') o.done++; } });
   must(wr).forEach(x => { if (week[x.day]) week[x.day].planned = true; });
 }
 async function changeDay(k) { curDay = k; $('#day').value = k; await loadDay(); render(); }
@@ -105,10 +126,10 @@ function weekStrip() {
 }
 function viewStops() {
   const opts = '<option value="">Auto</option>' + drivers.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('');
-  const rows = stops.map((s, i) => '<tr><td><span class="rego">' + esc(s.rego) + '</span>' + (s.status === 'done' ? ' <span class="ok muted">✓</span>' : '') + '</td><td>' + esc(s.address) +
+  const rows = stops.map((s, i) => '<tr><td><span class="rego">' + esc(s.rego) + '</span>' + (s.status === 'done' ? ' <span class="ok muted">✓</span>' : s.status === 'cancelled' ? ' <span class="chip suspended">Cancelled</span>' : '') + '</td><td' + (s.status === 'cancelled' ? ' style="text-decoration:line-through;opacity:.6"' : '') + '>' + esc(s.address) +
     (s.notes ? '<div class="muted">' + esc(s.notes) + '</div>' : '') + (s.lat == null && routes.length ? '<div class="warn muted">Address not found. Tap Edit and pick it from the suggestions.</div>' : '') +
     '</td><td><select data-assign="' + i + '" aria-label="Driver for ' + esc(s.rego) + '">' + opts.replace('value="' + esc(s.pinned_driver_id || '') + '"', 'value="' + esc(s.pinned_driver_id || '') + '" selected') + '</select></td>' +
-    '<td class="row" style="flex-wrap:nowrap"><button class="sm" data-editstop="' + i + '">Edit</button><button class="sm" data-delstop="' + i + '" aria-label="Remove">✕</button></td></tr>').join('');
+    '<td class="row" style="flex-wrap:nowrap"><button class="sm" data-editstop="' + i + '">Edit</button>' + (s.status === 'cancelled' ? '<button class="sm" data-restore="' + i + '">Restore</button>' : '') + (routes.length && s.driver_id && s.status === 'pending' ? '<button class="sm" data-cancelstop="' + i + '">Cancel</button>' : '<button class="sm" data-delstop="' + i + '" aria-label="Remove">✕</button>') + '</td></tr>').join('');
   return weekStrip() + '<h2>Stops for ' + esc(longDate(curDay)) + '</h2>' +
     (drivers.length ? '' : '<div class="card"><h3>Next: add your drivers</h3><p class="muted">Routes are planned from each driver\'s home address. Add them one by one or from the Drivers sheet of the Excel template.</p><button class="pri" id="goDrivers">Add drivers</button></div>') +
     '<div class="card"><div class="row"><button class="pri" id="importBtn">Import Excel or CSV</button><button id="addStop">Add stop</button></div>' +
@@ -272,12 +293,75 @@ function editStop(i) {
       try {
         if (s.address !== old || s.lat == null || m.querySelector('#sAddr').dataset.pick) if (!(await geoStop(s, m.querySelector('#sAddr')))) { msg.textContent = 'Could not find that address. Pick one from the suggestions.'; return; }
         const row = { business_id: biz.id, day: curDay, rego: s.rego, address: s.address, notes: s.notes, lat: s.lat, lng: s.lng };
-        if (s.id) must(await sb.from('stops').update(row).eq('id', s.id)); else must(await sb.from('stops').insert(row));
-        await clearPlan(curDay); await loadDay(); m.remove(); render();
+        let saved;
+        if (s.id) saved = must(await sb.from('stops').update(row).eq('id', s.id).select()); else saved = must(await sb.from('stops').insert(row).select());
+        if (routes.length && saved && saved[0] && saved[0].status !== 'done') {
+          msg.textContent = 'Fitting it into the planned routes…';
+          const who = await fitStop(saved[0], curDay, s.id ? s.driver_id : null);
+          toast(who ? 'Added to ' + who.name + '\'s route. Their link updates by itself.' : 'Saved. No driver could take it, so it is unassigned.', 6000);
+        } else if (!routes.length) await clearPlan(curDay);
+        await loadDay(); m.remove(); render();
       } catch (e) { msg.textContent = e.message; }
     };
   });
 }
+/* ---------- mid-day changes: touch only the affected driver's route ---------- */
+async function replanDriver(driverId, day) {
+  const d = driverById(driverId); if (!d) return;
+  const s = set();
+  const r = must(await sb.from('routes').select('*').eq('business_id', biz.id).eq('day', day).eq('driver_id', driverId).maybeSingle());
+  const mine = must(await sb.from('stops').select('*').eq('business_id', biz.id).eq('day', day).eq('driver_id', driverId)).filter(x => x.status !== 'cancelled' && x.lat != null);
+  if (!mine.length) { if (r) must(await sb.from('routes').delete().eq('business_id', biz.id).eq('day', day).eq('driver_id', driverId)); return; }
+  const start = r ? r.start_point : (d.start_from === 'depot' && s.depot ? { a: s.depot.address, p: [s.depot.lat, s.depot.lng] } : { a: d.home_address, p: [d.home_lat, d.home_lng] });
+  const done = mine.filter(x => x.status === 'done').sort((a, b) => String(a.done_at).localeCompare(String(b.done_at)));
+  const todo = mine.filter(x => x.status !== 'done');
+  const pts = [{ lat: start.p[0], lng: start.p[1] }].concat(done, todo, [{ lat: d.home_lat, lng: d.home_lng }]), H = pts.length - 1;
+  const { D, K } = await buildMatrix(pts);
+  const from = done.length; // last done stop, or the start
+  const ord = Core.optimiseRoute(D, from, H, todo.map((x, k) => 1 + done.length + k));
+  const path = [0].concat(done.map((x, k) => 1 + k), ord, [H]), legs = []; let km = 0, t = toMins(s.startTime);
+  for (let i = 0; i < path.length - 1; i++) { legs.push(Math.round(D[path[i]][path[i + 1]])); km += K[path[i]][path[i + 1]] / 1000; }
+  const svc = +s.serviceMin || 0;
+  for (let i = 1; i < path.length - 1; i++) { t += legs[i - 1] / 60; const x = pts[path[i]];
+    must(await sb.from('stops').update(x.status === 'done' ? { seq: i } : { seq: i, eta_min: Math.round(t) }).eq('id', x.id)); t += svc; }
+  t += legs[legs.length - 1] / 60;
+  const row = { start_point: start, home_point: { a: d.home_address, p: [d.home_lat, d.home_lng] }, legs, km: Math.round(km * 10) / 10, finish_min: Math.round(t), service_min: svc, driver_order: null };
+  if (r) must(await sb.from('routes').update(row).eq('business_id', biz.id).eq('day', day).eq('driver_id', driverId));
+  else must(await sb.from('routes').insert(Object.assign({ business_id: biz.id, day, driver_id: driverId }, row)));
+}
+// put one new or changed stop on the driver who can reach it most easily, then re-order only that driver's remaining stops
+async function fitStop(stop, day, prevDriver) {
+  const act = drivers.filter(d => d.active && d.home_lat != null); if (!act.length || stop.lat == null) return null;
+  const all = must(await sb.from('stops').select('*').eq('business_id', biz.id).eq('day', day)).filter(x => x.id !== stop.id && x.status !== 'cancelled' && x.lat != null);
+  let cands = stop.pinned_driver_id ? act.filter(d => d.id === stop.pinned_driver_id) : act;
+  cands = cands.filter(d => !d.max_stops || all.filter(x => x.driver_id === d.id).length < d.max_stops);
+  if (!cands.length) { must(await sb.from('stops').update({ driver_id: null, seq: null, eta_min: null }).eq('id', stop.id)); if (prevDriver) await replanDriver(prevDriver, day); return null; }
+  // points: the stop, then per driver: where they are now (last done stop or start), their remaining stops, home
+  const pts = [stop], segs = [];
+  for (const d of cands) {
+    const r = routes.find(x => x.driver_id === d.id && x.day === day) || routes.find(x => x.driver_id === d.id);
+    const mine = all.filter(x => x.driver_id === d.id).sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    const last = mine.filter(x => x.status === 'done').pop();
+    const here = last || (r ? { lat: r.start_point.p[0], lng: r.start_point.p[1] } : (d.start_from === 'depot' && set().depot ? set().depot : { lat: d.home_lat, lng: d.home_lng }));
+    const seq = [here].concat(mine.filter(x => x.status !== 'done'), [{ lat: d.home_lat, lng: d.home_lng }]);
+    segs.push({ d, idx: seq.map(p => pts.push(p) - 1) });
+  }
+  const { D } = await buildMatrix(pts);
+  let best = null;
+  for (const g of segs) for (let i = 0; i < g.idx.length - 1; i++) {
+    const a = g.idx[i], b = g.idx[i + 1], c = D[a][0] + D[0][b] - D[a][b];
+    if (!best || c < best.c) best = { c, d: g.d };
+  }
+  must(await sb.from('stops').update({ driver_id: best.d.id, status: 'pending' }).eq('id', stop.id));
+  await replanDriver(best.d.id, day);
+  if (prevDriver && prevDriver !== best.d.id) await replanDriver(prevDriver, day);
+  return best.d;
+}
+async function cancelStop(s) {
+  must(await sb.from('stops').update({ status: 'cancelled', driver_id: null, seq: null, eta_min: null }).eq('id', s.id));
+  if (s.driver_id) await replanDriver(s.driver_id, curDay);
+}
+
 async function clearPlan(day) { must(await sb.from('routes').delete().eq('business_id', biz.id).eq('day', day)); }
 
 /* ---------- import ---------- */
@@ -340,7 +424,7 @@ function previewImport(parsed, name, drv) {
 /* ---------- planning ---------- */
 let planning = false;
 async function planDay(day, status) {
-  const ds = must(await sb.from('stops').select('*').eq('business_id', biz.id).eq('day', day));
+  const ds = must(await sb.from('stops').select('*').eq('business_id', biz.id).eq('day', day)).filter(x => x.status !== 'cancelled');
   const act = drivers.filter(d => d.active);
   if (!act.length) throw new Error('Add a driver who is working first.');
   const bad = act.filter(d => d.home_lat == null); if (bad.length) throw new Error(bad[0].name + '\'s home address is not found. Fix it on the Drivers tab.');
@@ -451,7 +535,11 @@ function bind() {
       else if (t.id === 'planWeek') planWeek(t);
       else if (ds.day) changeDay(ds.day);
       else if (ds.editstop != null) editStop(+ds.editstop);
-      else if (ds.delstop != null) { must(await sb.from('stops').delete().eq('id', stops[+ds.delstop].id)); await clearPlan(curDay); await loadDay(); render(); }
+      else if (ds.cancelstop != null) { const s = stops[+ds.cancelstop]; if (!ds.sure) { t.dataset.sure = 1; t.textContent = 'Tap again to cancel'; t.classList.add('danger'); return; }
+        await cancelStop(s); await loadDay(); render(); toast('Cancelled. ' + ((driverById(s.driver_id) || {}).name || 'The driver') + '\'s route was re-ordered and their link updates by itself.', 6000); }
+      else if (ds.restore != null) { const s = stops[+ds.restore]; must(await sb.from('stops').update({ status: 'pending' }).eq('id', s.id));
+        const who = routes.length ? await fitStop(Object.assign({}, s, { status: 'pending' }), curDay, null) : null; await loadDay(); render(); toast(who ? 'Restored and added to ' + who.name + '\'s route.' : 'Restored.'); }
+      else if (ds.delstop != null) { const s = stops[+ds.delstop]; must(await sb.from('stops').delete().eq('id', s.id)); if (s.driver_id) await replanDriver(s.driver_id, curDay); else if (!routes.length) await clearPlan(curDay); await loadDay(); render(); }
       else if (t.id === 'addDrv') editDriver(null);
       else if (ds.editdrv != null) editDriver(+ds.editdrv);
       else if (ds.deldrv != null) { if (ds.sure) { must(await sb.from('drivers').delete().eq('id', drivers[+ds.deldrv].id)); await loadDrivers(); await loadDay(); render(); } else { ds.sure = 1; t.textContent = 'Remove?'; } }

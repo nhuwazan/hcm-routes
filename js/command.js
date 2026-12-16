@@ -13,7 +13,7 @@ async function boot() {
   $('#who').textContent = session.user.email;
   await load(); bind(); render();
 }
-async function load() { [list, catalogue] = await Promise.all([sb.rpc('cc_overview').then(must), sb.from('features').select('*').order('sort').then(must)]); }
+async function load() { news = must(await sb.from('announcements').select('*').order('created_at', { ascending: false })) || []; [list, catalogue] = await Promise.all([sb.rpc('cc_overview').then(must), sb.from('features').select('*').order('sort').then(must)]); }
 
 function render() {
   const counts = { pending: 0, active: 0, suspended: 0 }; list.forEach(b => counts[b.status]++);
@@ -29,6 +29,14 @@ function render() {
     [['pending', 'Waiting (' + counts.pending + ')'], ['active', 'Active (' + counts.active + ')'], ['suspended', 'Paused (' + counts.suspended + ')'], ['all', 'All (' + list.length + ')']]
       .map(([k, l]) => '<button class="sm' + (filter === k ? ' pri' : '') + '" data-filter="' + k + '">' + l + '</button>').join('') + '</div></div>' +
     (shown.length ? '<div class="grid2">' + shown.map(card).join('') + '</div>' : '<p class="muted">Nothing here.</p>') +
+    '<div class="row between" style="margin:26px 0 10px"><h2 style="margin:0">What\'s new</h2><button class="sm pri" id="addNews">New announcement</button></div>' +
+    '<p class="muted">Short notes your clients see at the top of their admin page until they tap "Got it". Use them to tell clients about new features.</p>' +
+    (news.length ? '<div class="card"><table><thead><tr><th>Announcement</th><th>Who sees it</th><th>Showing</th><th></th></tr></thead><tbody>' + news.map((n, i) =>
+      '<tr><td><b>' + esc(n.title) + '</b><div class="muted">' + esc(n.body) + '</div><div class="muted" style="font-size:12px">' + esc(new Date(n.created_at).toLocaleDateString('en-AU')) + '</div></td><td>' +
+      (n.audience ? esc(n.audience.map(id => (list.find(b => b.id === id) || {}).name || 'removed business').join(', ')) : 'All clients') + '</td>' +
+      '<td><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-newson="' + i + '"' + (n.active ? ' checked' : '') + '> ' + (n.active ? 'On' : 'Off') + '</label></td>' +
+      '<td class="row" style="flex-wrap:nowrap"><button class="sm" data-newsedit="' + i + '">Edit</button><button class="sm danger" data-newsdel="' + i + '">Delete</button></td></tr>').join('') + '</tbody></table></div>'
+      : '<p class="muted">No announcements yet.</p>') +
     '<div class="row between" style="margin:26px 0 10px"><h2 style="margin:0">Features</h2><button class="sm" id="addFeature">Add feature switch</button></div>' +
     '<p class="muted">Default on means new and existing businesses get it unless you turn it off for them.</p><div class="card"><table><thead><tr><th>Feature</th><th>Default</th><th>Businesses with it on</th></tr></thead><tbody>' +
     catalogue.map((f, i) => { const on = list.filter(b => featOn(b, f)).length;
@@ -171,10 +179,37 @@ function brandModal(b) {
   });
 }
 
+let news = [];
+function editNews(i) {
+  const n = i == null ? { title: '', body: '', audience: null, active: true } : news[i];
+  const live = list.filter(b => b.status !== 'pending');
+  modal('<h2>' + (i == null ? 'New announcement' : 'Edit announcement') + '</h2><label for="nT">Headline</label><input id="nT" maxlength="120" value="' + esc(n.title) + '" placeholder="e.g. Routes now update by themselves during the day">' +
+    '<label for="nB">Details (optional)</label><textarea id="nB" rows="4" maxlength="600">' + esc(n.body) + '</textarea>' +
+    '<label>Who sees it</label><label style="display:flex;gap:8px;align-items:center"><input type="radio" name="nA" value="all"' + (n.audience ? '' : ' checked') + '> All clients</label>' +
+    '<label style="display:flex;gap:8px;align-items:center"><input type="radio" name="nA" value="some"' + (n.audience ? ' checked' : '') + '> Only these clients:</label>' +
+    '<div id="nSome" style="margin-left:24px">' + live.map(b => '<label style="display:flex;gap:8px;align-items:center;margin:2px 0"><input type="checkbox" value="' + esc(b.id) + '"' + (n.audience && n.audience.includes(b.id) ? ' checked' : '') + '> ' + esc(b.name) + '</label>').join('') + '</div>' +
+    '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="nOn"' + (n.active ? ' checked' : '') + '> Show it now</label>' +
+    '<p class="muted" id="nMsg"></p><div class="row"><button class="pri" id="nSave">Save</button><button data-close>Cancel</button></div>', m => {
+    m.querySelector('#nSave').onclick = async () => {
+      const title = m.querySelector('#nT').value.trim(), body = m.querySelector('#nB').value.trim();
+      const some = m.querySelector('input[name=nA]:checked').value === 'some';
+      const aud = some ? [...m.querySelectorAll('#nSome input:checked')].map(x => x.value) : null;
+      if (!title) return m.querySelector('#nMsg').textContent = 'Add a headline.';
+      if (some && !aud.length) return m.querySelector('#nMsg').textContent = 'Tick at least one client, or choose All clients.';
+      const row = { title, body, audience: aud, active: m.querySelector('#nOn').checked };
+      try { if (n.id) must(await sb.from('announcements').update(row).eq('id', n.id)); else must(await sb.from('announcements').insert(row));
+        m.remove(); await load(); render(); toast(row.active ? 'Saved. Clients see it next time they open their admin page.' : 'Saved, switched off.'); }
+      catch (e) { m.querySelector('#nMsg').textContent = e.message; }
+    };
+  });
+}
 function bind() {
   $('#main').addEventListener('click', async e => {
     const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
     try {
+      if (t.id === 'addNews') return editNews(null);
+      if (d.newsedit != null) return editNews(+d.newsedit);
+      if (d.newsdel != null) { if (!d.sure) { d.sure = 1; t.textContent = 'Tap again to delete'; return; } try { must(await sb.from('announcements').delete().eq('id', news[+d.newsdel].id)); await load(); render(); } catch (err) { fail(err); } return; }
       if (t.id === 'svView' || t.id === 'svEditBtn') { location.href = 'admin.html?as=' + encodeURIComponent($('#svBiz').value) + (t.id === 'svEditBtn' ? '&edit=1' : ''); return; }
       if (t.id === 'copyReg') { try { await navigator.clipboard.writeText($('#regLink').value); } catch (err) { $('#regLink').select(); document.execCommand('copy'); } toast('Registration link copied'); }
       else if (d.filter) { filter = d.filter; render(); }
@@ -188,6 +223,8 @@ function bind() {
     } catch (err) { fail(err); }
   });
   $('#main').addEventListener('change', async e => {
+    const ni = e.target.dataset.newson;
+    if (ni != null) { try { must(await sb.from('announcements').update({ active: e.target.checked }).eq('id', news[+ni].id)); await load(); render(); toast(e.target.checked ? 'Showing to clients.' : 'Hidden from clients.'); } catch (err) { fail(err); } return; }
     const i = e.target.dataset.default; if (i == null) return;
     try { must(await sb.from('features').update({ default_on: e.target.checked }).eq('key', catalogue[+i].key)); await load(); render(); } catch (err) { fail(err); }
   });
