@@ -85,3 +85,8 @@ ol.stops li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;p
 .preview .bar{padding:10px 12px;color:#fff;display:flex;gap:8px;align-items:center}
 .preview .bar img{height:28px;background:#fff;border-radius:5px;padding:2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* support view and driver preview */
+.support-bar{position:relative;z-index:2000;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;background:#163f6d;color:#fff;padding:8px 14px;font-size:14px}
+.support-bar .btn{background:#fff;color:#163f6d}
+.support-bar .sw{color:#fff;margin:0;font-weight:600;display:flex;gap:6px;align-items:center;cursor:pointer}

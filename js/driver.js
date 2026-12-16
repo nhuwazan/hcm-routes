@@ -4,6 +4,7 @@ const qs = new URLSearchParams(location.search), token = qs.get('t') || '';
 let termsOn = false, day = qs.get('d') || todayStr(), data = null, msg = '', mapOpen = false, autoNav = true;
 try { autoNav = localStorage.getItem('hcm-autonav') !== '0'; } catch (e) {}
 const QKEY = 'hcm-queue-' + token;
+const preview = qs.get('preview') === '1'; // opened from admin or Command Centre: try it without saving
 const nowMins = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const nav = p => 'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=' + encodeURIComponent(p[0] + ',' + p[1]);
 const panel = $('#panel');
@@ -12,10 +13,12 @@ const panel = $('#panel');
 function queue() { try { return JSON.parse(localStorage.getItem(QKEY)) || []; } catch (e) { return []; } }
 function setQueue(q) { try { localStorage.setItem(QKEY, JSON.stringify(q)); } catch (e) {} }
 async function call(fn, args) {
+  if (preview) return;
   const r = await Promise.resolve(sb.rpc(fn, args)).catch(e => ({ error: e }));
   if (r.error) { console.warn('Update not sent', fn, r.error); const q = queue(); q.push({ fn, args }); setQueue(q); showSync(); }
 }
 async function flush() {
+  if (preview) return;
   let q = queue(); if (!q.length) return;
   const left = [];
   for (const it of q) { const r = await Promise.resolve(sb.rpc(it.fn, it.args)).catch(e => ({ error: e })); if (r.error) left.push(it); }
@@ -32,6 +35,7 @@ async function load() {
   applyBrand(data.branding); if (!termsOn) { termsOn = true; applyTerms(data.branding && data.branding.terms); }
   document.title = (data.branding && data.branding.appName || data.business) + ': ' + data.driver;
   data.stops.forEach(s => { s.done = s.status === 'done'; });
+  if (preview && !document.getElementById('pvbar')) { const b = document.createElement('div'); b.id = 'pvbar'; b.className = 'support-bar'; b.textContent = 'Preview: this is what the driver sees. Nothing you tap here is saved.'; document.body.prepend(b); }
   // apply any queued changes not yet on the server
   queue().forEach(it => { if (it.fn === 'driver_set_done') { const s = data.stops.find(x => x.id === it.args.p_stop); if (s) s.done = it.args.p_done; } });
 }

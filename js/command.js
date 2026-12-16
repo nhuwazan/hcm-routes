@@ -21,6 +21,10 @@ function render() {
   $('#main').innerHTML =
     '<div class="card"><div class="row between"><div><h3>Registration link</h3><p class="muted" style="margin:4px 0 0">Send this to a business so it can register. You activate them here afterwards.</p></div>' +
     '<div class="row"><input readonly value="' + esc(appBase() + 'index.html#register') + '" style="width:min(420px,70vw)" id="regLink"><button id="copyReg">Copy</button><button class="pri" id="emailReg">Email it</button></div></div></div>' +
+    '<div class="card" id="supportCard"><h3>Support view</h3><p class="muted" style="margin:4px 0 8px">Open a client\'s admin exactly as they see it, to help them or try things. View only unless you turn on changes.</p>' +
+    (list.length ? '<div class="row"><select id="svBiz" aria-label="Client">' + list.filter(b => b.status !== 'pending').concat(list.filter(b => b.status === 'pending'))
+      .map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + (b.status !== 'active' ? ' (' + ({ pending: 'waiting', suspended: 'paused' }[b.status]) + ')' : '') + '</option>').join('') +
+      '</select><button class="pri" id="svView">Open as they see it</button><button id="svEditBtn">Open with changes allowed</button></div>' : '<p class="muted">No businesses yet.</p>') + '</div>' +
     '<div class="row between" style="margin:18px 0 10px"><h2 style="margin:0">Businesses</h2><div class="row" role="group" aria-label="Filter">' +
     [['pending', 'Waiting (' + counts.pending + ')'], ['active', 'Active (' + counts.active + ')'], ['suspended', 'Paused (' + counts.suspended + ')'], ['all', 'All (' + list.length + ')']]
       .map(([k, l]) => '<button class="sm' + (filter === k ? ' pri' : '') + '" data-filter="' + k + '">' + l + '</button>').join('') + '</div></div>' +
@@ -39,7 +43,7 @@ function card(b) {
     (b.activated_at ? ' · activated ' + esc(new Date(b.activated_at).toLocaleDateString('en-AU')) : '') + '</p>' +
     '<p class="muted" style="margin:0 0 8px">' + b.drivers + ' drivers · ' + b.stops_30d + ' stops in 30 days (' + b.done_30d + ' done)</p>' +
     '<div class="row">' + (b.status !== 'active' ? '<button class="sm pri" data-act="' + i + '">Activate</button>' : '<button class="sm" data-email="' + i + '">Activation email</button>') +
-    '<button class="sm" data-brand="' + i + '">Branding</button><button class="sm" data-feat="' + i + '">Features</button>' +
+    (b.status === 'active' ? '<a class="btn sm" href="admin.html?as=' + esc(b.id) + '">View as them</a>' : '') + '<button class="sm" data-brand="' + i + '">Branding</button><button class="sm" data-feat="' + i + '">Features</button>' +
     (b.status === 'active' ? '<button class="sm danger" data-pause="' + i + '">Pause</button>' : '') + '</div></div>';
 }
 
@@ -171,6 +175,7 @@ function bind() {
   $('#main').addEventListener('click', async e => {
     const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
     try {
+      if (t.id === 'svView' || t.id === 'svEditBtn') { location.href = 'admin.html?as=' + encodeURIComponent($('#svBiz').value) + (t.id === 'svEditBtn' ? '&edit=1' : ''); return; }
       if (t.id === 'copyReg') { try { await navigator.clipboard.writeText($('#regLink').value); } catch (err) { $('#regLink').select(); document.execCommand('copy'); } toast('Registration link copied'); }
       else if (d.filter) { filter = d.filter; render(); }
       else if (t.id === 'emailReg') composeEmail('Invite a business', '', { subject: 'Register for HCM Routes', body: 'Hi,\n\nYou\'re invited to use HCM Routes to plan and send your inspection routes.\n\nRegister your business here:\n' + appBase() + 'index.html#register\n\nOnce you register, we\'ll activate your account and email you.\n\nRegards,\nHCM' });

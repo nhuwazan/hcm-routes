@@ -1,6 +1,6 @@
 /* Business admin: drivers, stops, planning, sending, live progress, reports, settings. */
 {
-let me = null, biz = null, feat = {}, drivers = [], stops = [], routes = [], week = {}, catalogue = [];
+let me = null, support = null, biz = null, feat = {}, drivers = [], stops = [], routes = [], week = {}, catalogue = [];
 let tab = 'stops', curDay = todayStr(), map = null, lines = {}, refreshTimer = null, repPeriod = 'week';
 const set = () => HCM.settings;
 const driverById = id => drivers.find(d => d.id === id);
@@ -8,22 +8,50 @@ const driverColor = d => COLORS[Math.max(0, drivers.indexOf(d)) % COLORS.length]
 const fail = (e, what) => { console.error(e); toast((what ? what + ': ' : '') + (e.message || e), 6000); };
 const must = r => { if (r.error) throw r.error; return r.data; };
 
+/* ---------- support view (Command Centre only) ---------- */
+const VIEW_ONLY = 'View only. Turn on "Allow changes" in the blue bar to change anything.';
+function supportBar() {
+  const b = document.createElement('div'); b.className = 'support-bar'; b.id = 'supportBar';
+  b.innerHTML = '<span>Support view: <b>' + esc(biz.name) + '</b>' + (biz.status !== 'active' ? ' (' + esc(biz.status) + ')' : '') +
+    '. You see exactly what they see.</span><label class="sw"><input type="checkbox" id="svEdit"' + (support.edit ? ' checked' : '') +
+    '> Allow changes</label><a class="btn sm" href="command.html">Back to Command Centre</a>';
+  document.body.prepend(b);
+  b.querySelector('#svEdit').onchange = e => {
+    if (e.target.checked && !confirm('Changes you make here are saved to ' + biz.name + "'s real data. Continue?")) { e.target.checked = false; return; }
+    support.edit = e.target.checked; toast(support.edit ? 'Changes allowed. Edits are saved to their data.' : 'Back to view only.');
+  };
+  // block every write while in view only
+  const from = sb.from.bind(sb);
+  const blocked = () => { const r = Promise.resolve({ data: null, error: { message: VIEW_ONLY } }); const p = new Proxy({}, { get: (t, k) => k === 'then' ? r.then.bind(r) : () => p }); return p; };
+  sb.from = name => { const t = from(name); if (support.edit) return t;
+    return new Proxy(t, { get: (o, k) => ['insert', 'update', 'delete', 'upsert'].includes(k) ? blocked : (typeof o[k] === 'function' ? o[k].bind(o) : o[k]) }); };
+}
+
 /* ---------- loading ---------- */
 async function boot() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { location.replace('index.html'); return; }
   me = session.user;
   const prof = must(await sb.from('profiles').select('role, business_id, full_name').eq('user_id', me.id).maybeSingle());
-  if (!prof || !prof.business_id) { location.replace('index.html'); return; }
-  biz = must(await sb.from('businesses').select('*').eq('id', prof.business_id).maybeSingle());
-  if (!biz || biz.status !== 'active') { location.replace('index.html'); return; }
+  const q = new URLSearchParams(location.search);
+  if (prof && prof.role === 'creator' && q.get('as')) {
+    // Support view: the Command Centre opens a business's admin as they see it
+    support = { edit: q.get('edit') === '1' };
+    biz = must(await sb.from('businesses').select('*').eq('id', q.get('as')).maybeSingle());
+    if (!biz) { $('#panel').innerHTML = '<p class="warn">Business not found.</p>'; return; }
+    supportBar();
+  } else {
+    if (!prof || !prof.business_id) { location.replace('index.html'); return; }
+    biz = must(await sb.from('businesses').select('*').eq('id', prof.business_id).maybeSingle());
+    if (!biz || biz.status !== 'active') { location.replace('index.html'); return; }
+  }
   catalogue = must(await sb.from('features').select('*').order('sort'));
   feat = features(biz, catalogue);
   HCM.settings = Object.assign({}, DEFAULT_SETTINGS, biz.settings);
   if (!feat.google_maps) HCM.settings.provider = 'free';
   applyBrand(biz.branding); applyTerms(biz.branding && biz.branding.terms);
   $('#bizname').textContent = biz.name;
-  $('#who').textContent = me.email;
+  $('#who').textContent = support ? 'Support view' : me.email;
   document.querySelector('[data-tab=reports]').hidden = !feat.reports;
   await loadDrivers();
   bind();
@@ -96,7 +124,7 @@ function viewDrivers() {
     (d.active ? '' : '<span class="chip">Off</span>') + (d.link_enabled ? '' : '<span class="chip suspended">Link off</span>') + '</div><div class="row"><button class="sm" data-editdrv="' + i + '">Edit</button><button class="sm" data-deldrv="' + i + '" aria-label="Remove">✕</button></div></div>' +
     '<div class="muted">Home: ' + esc(d.home_address || 'not set') + (d.home_lat == null ? ' <span class="warn">(not found)</span>' : '') + '</div>' +
     '<div class="muted">Starts from ' + (d.start_from === 'depot' ? 'the depot' : 'home') + ', finishes at home' + (d.max_stops ? ' · max ' + esc(d.max_stops) + ' stops' : '') + (d.phone ? ' · ' + esc(d.phone) : '') + '</div>' +
-    '<div class="row" style="margin-top:8px"><button class="sm" data-copylink="' + i + '">Copy driver link</button><button class="sm" data-togglelink="' + i + '">' + (d.link_enabled ? 'Turn link off' : 'Turn link on') + '</button><button class="sm" data-newlink="' + i + '">New link</button></div></div>').join('');
+    '<div class="row" style="margin-top:8px"><a class="btn sm" target="_blank" rel="noopener" href="' + esc(driverUrl(d)) + '&preview=1&d=' + curDay + '">Preview their view</a><button class="sm" data-copylink="' + i + '">Copy driver link</button><button class="sm" data-togglelink="' + i + '">' + (d.link_enabled ? 'Turn link off' : 'Turn link on') + '</button><button class="sm" data-newlink="' + i + '">New link</button></div></div>').join('');
   return '<h2>Drivers</h2><p class="muted">Each driver has a personal link that always opens that day\'s route. No password needed. Turn a link off or make a new one at any time.</p>' + list +
     '<div class="row"><button class="pri" id="addDrv">Add driver</button><button id="importBtn">Import from Excel</button></div>';
 }
@@ -460,7 +488,9 @@ async function saveSettings() {
     if (inp.dataset.pick === dep && inp.dataset.lat) s.depot = { address: dep, lat: +inp.dataset.lat, lng: +inp.dataset.lng };
     else if (!s.depot || s.depot.address !== dep) { const g = await geocode(dep); if (!g) return toast('Could not find the depot address. Pick one from the suggestions.'); s.depot = { address: dep, lat: g.lat, lng: g.lng }; } }
   else s.depot = null;
-  must(await sb.rpc('update_my_business', { p_name: v('#bName'), p_settings: s, p_phone: v('#bPhone') }));
+  if (support && !support.edit) return toast(VIEW_ONLY, 5000);
+  if (support) must(await sb.rpc('cc_update_settings', { p_id: biz.id, p_name: v('#bName'), p_settings: s, p_phone: v('#bPhone') }));
+  else must(await sb.rpc('update_my_business', { p_name: v('#bName'), p_settings: s, p_phone: v('#bPhone') }));
   const provChanged = (s.provider + s.gkey) !== (set().provider + (set().gkey || ''));
   HCM.settings = s; biz.name = v('#bName') || biz.name; $('#bizname').textContent = biz.name;
   if (provChanged) { location.reload(); return; }
