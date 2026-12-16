@@ -92,8 +92,8 @@ ol.stops li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;p
 .support-bar .sw{color:#fff;margin:0;font-weight:600;display:flex;gap:6px;align-items:center;cursor:pointer}
 
 /* what's new banner and driver notices */
-.news{background:var(--soft,#e8f0fa);border-bottom:1px solid var(--line)}
+.news{background:#fff6d6;border-bottom:1px solid #e9cf7a;border-top:1px solid #e9cf7a;color:#4a3a12}
 .news-in{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;gap:14px;align-items:flex-start}
-.news-tag{background:var(--brand,#1f5fa8);color:#fff;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap;margin-top:2px}
+.news-tag{background:#8a5a12;color:#fff;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap;margin-top:2px}
 .news-list{flex:1;display:grid;gap:8px;font-size:14px}
 .notice{background:var(--soft,#e8f0fa);border-left:4px solid var(--brand,#1f5fa8);padding:10px 12px;border-radius:8px;font-weight:600}
